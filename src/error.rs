@@ -57,8 +57,15 @@ pub enum AppError {
     },
     #[error("Discord requires a CAPTCHA to {action}")]
     CaptchaRequired { action: String },
-    #[error("terminal I/O failed")]
+    #[error("I/O failed")]
     Io(#[from] std::io::Error),
+    #[error("could not start the async runtime")]
+    Runtime {
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("window error: {message}")]
+    Ui { message: String },
     #[error("config file is not valid TOML")]
     ConfigTomlDeserialize(#[from] toml::de::Error),
     #[error("config file could not be written as TOML")]

@@ -1,8 +1,15 @@
+use tokio::sync::mpsc;
+
 use crate::{
     DiscordClient, Result, config,
-    discord::{DiscordAuthSession, validate_token_header},
+    discord::{
+        DiscordAuthSession,
+        qr_auth::{self, QrEvent},
+        validate_token_header,
+    },
     error::AppError,
-    logging, token_store, tui,
+    logging, token_store,
+    ui::{UiAction, UiHandle},
 };
 
 pub(super) struct ResolvedToken {
@@ -10,7 +17,13 @@ pub(super) struct ResolvedToken {
     pub(super) warnings: Vec<String>,
 }
 
-pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<ResolvedToken> {
+/// Find a usable token: `QUILLCORD_TOKEN`, then the saved one, then a QR login
+/// in the window. `None` means the user closed the window while logging in.
+pub(super) async fn resolve_token(
+    auth_session: DiscordAuthSession,
+    ui: &UiHandle,
+    actions: &mut mpsc::UnboundedReceiver<UiAction>,
+) -> Result<Option<ResolvedToken>> {
     let mut login_notice = None;
     let mut post_login_warnings = Vec::new();
 
@@ -20,14 +33,14 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
             match error {
                 AppError::DiscordTokenRejected => return Err(AppError::DiscordTokenRejected),
                 error => post_login_warnings.push(format!(
-                    "CONCORD_TOKEN could not be verified: {error}; continuing with it for this session"
+                    "QUILLCORD_TOKEN could not be verified: {error}; continuing with it for this session"
                 )),
             }
         }
-        return Ok(ResolvedToken {
+        return Ok(Some(ResolvedToken {
             token,
             warnings: post_login_warnings,
-        });
+        }));
     }
 
     let credential_store = match config::load_options() {
@@ -48,8 +61,8 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
             if let Err(error) = validate_token_header(&token) {
                 report_login_error(
                     &mut login_notice,
-                    format!("saved Discord token is invalid: {error}; enter a new token"),
-                    "Saved Discord token is invalid; enter a new token.",
+                    format!("saved Discord token is invalid: {error}; log in again"),
+                    "Your saved login is invalid. Scan the code to log in again.",
                 );
                 delete_rejected_saved_token(credential_store, &mut post_login_warnings).await;
             } else if let Err(error) =
@@ -59,32 +72,28 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
                     AppError::DiscordTokenRejected => {
                         report_login_error(
                             &mut login_notice,
-                            "saved Discord token was rejected by Discord; enter a new token",
-                            "Saved Discord token was rejected; enter a new token.",
+                            "saved Discord token was rejected by Discord; log in again",
+                            "Discord ended your saved login. Scan the code to log in again.",
                         );
                         delete_rejected_saved_token(credential_store, &mut post_login_warnings)
                             .await;
                     }
                     error => report_login_error(
                         &mut login_notice,
-                        format!(
-                            "saved Discord token could not be verified: {error}; enter a token to continue"
-                        ),
+                        format!("saved Discord token could not be verified: {error}; log in again"),
                         "Could not verify the saved token with Discord; log in again.",
                     ),
                 }
             } else {
-                return Ok(ResolvedToken {
+                return Ok(Some(ResolvedToken {
                     token,
                     warnings: post_login_warnings,
-                });
+                }));
             }
         }
         Ok(None) => {}
         Err(error) => {
-            let warning = format!(
-                "credential store unavailable: {error}; enter a token to continue for this session"
-            );
+            let warning = format!("credential store unavailable: {error}; log in for this session");
             login_notice =
                 Some("Credential storage is unavailable; token may not be saved.".to_owned());
             post_login_warnings.push(warning);
@@ -92,32 +101,36 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
     }
 
     let token = loop {
-        // The login UI owns this notice for one attempt. A successful attempt
-        // drops it instead of carrying the resolved error into the dashboard.
-        let token =
-            tui::prompt_login_with_auth_session(login_notice.take(), auth_session.clone()).await?;
+        // The login screen shows this notice for one attempt. A successful
+        // attempt drops it instead of carrying the error into the main view.
+        let Some(token) =
+            prompt_qr_login(login_notice.take(), auth_session.clone(), ui, actions).await
+        else {
+            return Ok(None);
+        };
         if let Err(error) = validate_token_header(&token) {
             report_login_error(
                 &mut login_notice,
-                format!("entered Discord token is invalid: {error}; enter a new token"),
-                "That Discord token is invalid; enter a different token.",
+                format!("QR login returned an invalid token: {error}"),
+                "Discord sent back an unusable login. Scan the new code to try again.",
             );
             continue;
         }
+        ui.set_login_status("Checking your login…");
         match validate_token_with_discord(&token, auth_session.clone()).await {
             Ok(()) => break token,
             Err(AppError::DiscordTokenRejected) => {
                 report_login_error(
                     &mut login_notice,
-                    "entered Discord token was rejected by Discord; enter a different token",
-                    "Discord rejected that token; enter a different token.",
+                    "QR login token was rejected by Discord",
+                    "Discord rejected that login. Scan the new code to try again.",
                 );
             }
             Err(error) => {
                 report_login_error(
                     &mut login_notice,
-                    format!("Discord token could not be verified: {error}; try again"),
-                    "Could not verify the token with Discord; try again.",
+                    format!("QR login token could not be verified: {error}"),
+                    "Could not check the login with Discord. Scan the new code to try again.",
                 );
             }
         }
@@ -135,10 +148,80 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
         Err(error) => post_login_warnings.push(format!("token was not saved: {error}")),
     }
 
-    Ok(ResolvedToken {
+    Ok(Some(ResolvedToken {
         token,
         warnings: post_login_warnings,
-    })
+    }))
+}
+
+/// Run one QR remote-auth attempt in the window. Restarts with a fresh code
+/// when the phone cancels or the code expires. `None` means the window closed.
+async fn prompt_qr_login(
+    notice: Option<String>,
+    auth_session: DiscordAuthSession,
+    ui: &UiHandle,
+    actions: &mut mpsc::UnboundedReceiver<UiAction>,
+) -> Option<String> {
+    let mut notice = notice;
+    loop {
+        ui.clear_qr();
+        ui.show_login("Getting a login code from Discord…", notice.take());
+        let (events_tx, mut events) = mpsc::channel(16);
+        let task = qr_auth::spawn_with_auth_session(auth_session.clone(), events_tx);
+        // Once a code is on screen, our own wording replaces the backend's.
+        let mut code_shown = false;
+        let outcome = loop {
+            tokio::select! {
+                event = events.recv() => match event {
+                    Some(QrEvent::Status(status)) => {
+                        if !code_shown {
+                            ui.set_login_status(status);
+                        }
+                    }
+                    Some(QrEvent::QrBitmap(bitmap)) => {
+                        code_shown = true;
+                        ui.set_qr(bitmap);
+                        ui.set_login_status("Waiting for you to scan the code…");
+                    }
+                    Some(QrEvent::UserPending { username, discriminator }) => {
+                        let name = if discriminator == "0" {
+                            username
+                        } else {
+                            format!("{username}#{discriminator}")
+                        };
+                        ui.show_qr_scanned();
+                        ui.set_login_status(format!("Confirm the login on your phone, {name}."));
+                    }
+                    Some(QrEvent::Token(token)) => break Ok(token),
+                    Some(QrEvent::Cancelled) => {
+                        break Err("Login was cancelled on your phone. Scan the new code to try again.".to_owned());
+                    }
+                    Some(QrEvent::Failed(reason)) => {
+                        logging::error("login", format!("QR login failed: {reason}"));
+                        break Err(format!("QR login failed: {reason}"));
+                    }
+                    None => break Err("QR login stopped unexpectedly.".to_owned()),
+                },
+                action = actions.recv() => {
+                    if matches!(action, None | Some(UiAction::Quit)) {
+                        task.abort();
+                        return None;
+                    }
+                }
+            }
+        };
+        match outcome {
+            Ok(token) => {
+                let _ = task.await;
+                return Some(token);
+            }
+            Err(message) => {
+                notice = Some(message);
+                // Avoid hammering Discord if remote auth keeps failing.
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+            }
+        }
+    }
 }
 
 fn report_login_error(

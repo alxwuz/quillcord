@@ -5,10 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppError, Result, config::CredentialStoreMode, paths, support::private_file};
 
-const KEYCHAIN_SERVICE: &str = "io.github.chojs23.concord.discord-token.v1";
+const KEYCHAIN_SERVICE: &str = "io.github.alxwuz.quillcord.discord-token.v1";
 const DEFAULT_ACCOUNT_ID: &str = "default";
 const KEYCHAIN_ACCOUNT_PREFIX: &str = "account:";
-const ENV_TOKEN_VAR: &str = "CONCORD_TOKEN";
+const ENV_TOKEN_VAR: &str = "QUILLCORD_TOKEN";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TokenSaveLocation {
@@ -16,7 +16,7 @@ pub enum TokenSaveLocation {
     PlaintextFile,
 }
 
-/// A token from the `CONCORD_TOKEN` environment variable. An empty or
+/// A token from the `QUILLCORD_TOKEN` environment variable. An empty or
 /// whitespace-only value is treated as unset, so a blank env var falls through
 /// to the configured store.
 pub fn env_token() -> Option<String> {

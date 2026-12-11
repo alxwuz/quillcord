@@ -170,14 +170,14 @@ fn logger() -> &'static FileLogger {
 }
 
 fn log_path() -> Option<PathBuf> {
-    if let Some(path) = env::var_os("CONCORD_LOG_FILE") {
+    if let Some(path) = env::var_os("QUILLCORD_LOG_FILE") {
         return Some(PathBuf::from(path));
     }
     paths::log_file()
 }
 
 fn debug_enabled() -> bool {
-    env_flag("CONCORD_DEBUG")
+    env_flag("QUILLCORD_DEBUG")
 }
 
 fn env_flag(name: &str) -> bool {

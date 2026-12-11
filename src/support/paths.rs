@@ -1,13 +1,13 @@
 use std::{env, ffi::OsString, path::PathBuf};
 
-const APP_DIR: &str = "concord";
+const APP_DIR: &str = "quillcord";
 const CONFIG_FILE: &str = "config.toml";
 const KEYMAP_FILE: &str = "keymap.toml";
 const THEME_FILE: &str = "theme.toml";
 const CREDENTIAL_FILE: &str = "credentials.toml";
 const DISCORD_BROWSER_FILE: &str = "discord-browser.toml";
 const DISCORD_COOKIE_FILE: &str = "discord-cookies.json";
-const LOG_FILE: &str = "concord.log";
+const LOG_FILE: &str = "quillcord.log";
 const STATE_FILE: &str = "state.toml";
 
 /// Root directory for user-managed config files.
@@ -60,6 +60,14 @@ fn config_base_dir() -> Option<PathBuf> {
     absolute_env_path(env::var_os("XDG_CONFIG_HOME")).or_else(dirs::config_dir)
 }
 
+/// Quillcord keeps all of its data in `%APPDATA%\quillcord` on Windows, so the
+/// state directory is the same as the config directory there.
+#[cfg(windows)]
+fn state_base_dir() -> Option<PathBuf> {
+    config_base_dir()
+}
+
+#[cfg(not(windows))]
 fn state_base_dir() -> Option<PathBuf> {
     absolute_env_path(env::var_os("XDG_STATE_HOME"))
         .or_else(|| Some(dirs::home_dir()?.join(".local").join("state")))
@@ -75,7 +83,7 @@ mod tests {
 
     #[test]
     fn absolute_env_path_accepts_only_absolute_paths() {
-        let path = std::env::temp_dir().join("concord-xdg-config-home");
+        let path = std::env::temp_dir().join("quillcord-xdg-config-home");
 
         for (value, expected) in [
             (Some(path.clone().into()), Some(path)),

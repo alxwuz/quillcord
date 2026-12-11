@@ -1,52 +1,81 @@
-use std::ffi::OsString;
+// Release builds are a GUI app with no console window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use concord::{App, Result};
+use std::{ffi::OsString, time::Duration};
+
+use quillcord::{
+    Result,
+    ui::{self, AppWindow, UiAction, UiHandle},
+};
+use slint::ComponentHandle;
+use tokio::sync::mpsc;
 
 #[derive(Debug, PartialEq, Eq)]
 enum CliCommand {
     Run,
     Version,
-    CheckConfig,
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    if cli_command_from_args(std::env::args_os().skip(1)) == CliCommand::Version {
+        println!("quillcord {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     install_rustls_crypto_provider();
 
-    match cli_command_from_args(std::env::args_os().skip(1)) {
-        CliCommand::Run => {}
-        CliCommand::Version => {
-            println!("concord {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
-        }
-        CliCommand::CheckConfig => {
-            check_config()?;
-            return Ok(());
-        }
-    }
+    // Two workers are plenty for one gateway connection and REST calls, and
+    // keep idle thread stacks out of the memory budget.
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("quillcord-worker")
+        .enable_all()
+        .build()
+        .map_err(|source| quillcord::AppError::Runtime { source })?;
 
-    #[cfg(all(target_os = "macos", feature = "stream-broadcast"))]
-    initialize_macos_display_services();
+    // Slint owns the main thread; the Discord client lives on tokio.
+    let window = AppWindow::new().map_err(ui_error)?;
+    let (actions_tx, actions_rx) = mpsc::unbounded_channel();
+    ui::connect_actions(&window, actions_tx.clone());
 
-    // Native media libraries can write directly to stderr and corrupt the
-    // Ratatui screen. Capture those diagnostics only for the interactive app;
-    // CLI commands above keep their normal terminal output.
-    let _stderr_capture = concord::logging::capture_stderr()?;
-    let app = App::new();
-    app.run().await
+    let ui_handle = UiHandle::new(&window);
+    let app = runtime.spawn(async move {
+        let result = quillcord::app::run(ui_handle, actions_rx).await;
+        if let Err(error) = &result {
+            quillcord::logging::error("app", format!("fatal: {error}"));
+        }
+        // The backend only stops on quit or a fatal error; either way, close.
+        let _ = slint::invoke_from_event_loop(|| {
+            let _ = slint::quit_event_loop();
+        });
+        result
+    });
+
+    // Closing the window quits (PLAN.md: no tray icon).
+    window.run().map_err(ui_error)?;
+    let _ = actions_tx.send(UiAction::Quit);
+
+    let result = runtime.block_on(async {
+        match tokio::time::timeout(Duration::from_secs(4), app).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(join_error)) => {
+                quillcord::logging::error("app", format!("app task failed: {join_error}"));
+                Ok(())
+            }
+            Err(_) => {
+                quillcord::logging::error("app", "app did not shut down in time");
+                Ok(())
+            }
+        }
+    });
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    result
 }
 
-#[cfg(all(target_os = "macos", feature = "stream-broadcast"))]
-fn initialize_macos_display_services() {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGMainDisplayID() -> u32;
+fn ui_error(error: impl std::fmt::Display) -> quillcord::AppError {
+    quillcord::AppError::Ui {
+        message: error.to_string(),
     }
-
-    // Concord is a terminal application, so AppKit does not initialize the
-    // process's WindowServer connection for us. Do this on the main thread
-    // before ScreenCaptureKit creates window filters on capture workers.
-    let _ = unsafe { CGMainDisplayID() };
 }
 
 fn cli_command_from_args(args: impl IntoIterator<Item = OsString>) -> CliCommand {
@@ -56,26 +85,8 @@ fn cli_command_from_args(args: impl IntoIterator<Item = OsString>) -> CliCommand
         .and_then(|arg| arg.into_string().ok())
     {
         Some(arg) if arg == "--version" => CliCommand::Version,
-        Some(arg) if arg == "--check-config" => CliCommand::CheckConfig,
         _ => CliCommand::Run,
     }
-}
-
-fn check_config() -> Result<()> {
-    let (_options, app_warnings) = concord::config::load_options_with_warnings()?;
-    let (keymap, keymap_warnings) = concord::config::load_keymap_options_with_warnings()?;
-    concord::tui::validate_keymap_options(&keymap)?;
-    let (theme, theme_parser_warnings) = concord::config::load_theme_options_with_warnings()?;
-    for warning in app_warnings
-        .into_iter()
-        .chain(keymap_warnings)
-        .chain(theme_parser_warnings)
-        .chain(concord::tui::theme_options_warnings(&theme))
-    {
-        println!("warning: {warning}");
-    }
-    println!("concord config OK");
-    Ok(())
 }
 
 fn install_rustls_crypto_provider() {
@@ -90,7 +101,6 @@ mod tests {
     fn cli_command_maps_arguments_to_commands() {
         for (args, expected) in [
             (vec!["--version".into()], CliCommand::Version),
-            (vec!["--check-config".into()], CliCommand::CheckConfig),
             (vec![], CliCommand::Run),
             (vec!["--unknown".into()], CliCommand::Run),
         ] {
