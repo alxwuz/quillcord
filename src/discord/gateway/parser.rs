@@ -81,8 +81,8 @@ pub(super) fn parse_user_account_dispatch(mut value: Value) -> Option<ParsedGate
     })
 }
 
-#[cfg(test)]
-pub(super) fn parse_user_account_event(raw: &str) -> Vec<AppEvent> {
+/// Also used by the GUI's offline memory benchmark to build state from frames.
+pub(crate) fn parse_user_account_event(raw: &str) -> Vec<AppEvent> {
     serde_json::from_str::<Value>(raw)
         .ok()
         .and_then(parse_user_account_dispatch)

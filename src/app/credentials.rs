@@ -2,7 +2,7 @@ use crate::{
     DiscordClient, Result, config,
     discord::{DiscordAuthSession, validate_token_header},
     error::AppError,
-    logging, token_store, tui,
+    gui, logging, token_store,
 };
 
 pub(super) struct ResolvedToken {
@@ -95,7 +95,7 @@ pub(super) async fn resolve_token(auth_session: DiscordAuthSession) -> Result<Re
         // The login UI owns this notice for one attempt. A successful attempt
         // drops it instead of carrying the resolved error into the dashboard.
         let token =
-            tui::prompt_login_with_auth_session(login_notice.take(), auth_session.clone()).await?;
+            gui::prompt_login_with_auth_session(login_notice.take(), auth_session.clone()).await?;
         if let Err(error) = validate_token_header(&token) {
             report_login_error(
                 &mut login_notice,

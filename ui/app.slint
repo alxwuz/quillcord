@@ -1,0 +1,279 @@
+import { Button, LineEdit, ListView, Palette } from "std-widgets.slint";
+
+export struct GuildRow {
+    id: string,
+    name: string,
+    initials: string,
+}
+
+export struct ChannelRow {
+    id: string,
+    label: string,
+    header: bool,
+    openable: bool,
+}
+
+export struct MessageRow {
+    author: string,
+    time: string,
+    content: string,
+}
+
+export component AppWindow inherits Window {
+    title: "Quillcord";
+    preferred-width: 1100px;
+    preferred-height: 700px;
+    min-width: 640px;
+    min-height: 400px;
+    background: Palette.background;
+
+    in property <bool> logged-in;
+
+    // Login screen
+    in property <image> qr-code;
+    in property <bool> has-qr;
+    in property <string> login-notice;
+    in property <string> login-status;
+    in property <bool> can-retry-login;
+    callback retry-login();
+
+    // Main screen
+    in property <[GuildRow]> guilds;
+    in property <[ChannelRow]> channels;
+    in property <[MessageRow]> messages;
+    in property <string> selected-guild;
+    in property <string> selected-channel;
+    in property <string> channel-title;
+    in property <string> user-name;
+    in property <string> status;
+    callback select-guild(string);
+    callback select-channel(string);
+    callback send(string);
+    callback sign-out();
+
+    public function messages-at-bottom() -> bool {
+        message-list.viewport-y <= message-list.visible-height - message-list.viewport-height + 8px
+    }
+
+    public function scroll-messages-to-bottom() {
+        message-list.viewport-y = min(0px, message-list.visible-height - message-list.viewport-height);
+    }
+
+    // Both screens always exist (functions above reach into the main one); only one is visible.
+    Rectangle {
+        visible: !root.logged-in;
+        width: 100%;
+        height: 100%;
+        VerticalLayout {
+            alignment: center;
+            spacing: 16px;
+            padding: 32px;
+
+            Text {
+                text: "Log in to Discord";
+                font-size: 22px;
+                font-weight: 700;
+                color: Palette.foreground;
+                horizontal-alignment: center;
+            }
+
+            if root.has-qr: HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: root.qr-code;
+                    image-rendering: pixelated;
+                    width: 240px;
+                    height: 240px;
+                    accessible-role: image;
+                    accessible-label: "Login QR code";
+                }
+            }
+
+            Text {
+                text: "Open Discord on your phone, go to Settings, then Scan QR Code.";
+                color: Palette.foreground;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            if root.login-notice != "": Text {
+                text: root.login-notice;
+                color: Palette.foreground;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            Text {
+                text: root.login-status;
+                color: Palette.foreground.transparentize(0.3);
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+
+            if root.can-retry-login: HorizontalLayout {
+                alignment: center;
+                Button {
+                    text: "Try again";
+                    clicked => {
+                        root.retry-login();
+                    }
+                }
+            }
+        }
+    }
+
+    Rectangle {
+        visible: root.logged-in;
+        width: 100%;
+        height: 100%;
+        HorizontalLayout {
+            // Server rail
+            Rectangle {
+                width: 72px;
+                background: Palette.alternate-background;
+                ListView {
+                    for guild in root.guilds: Rectangle {
+                        height: 56px;
+                        Button {
+                            x: 8px;
+                            y: 4px;
+                            width: 56px;
+                            height: 48px;
+                            text: guild.initials;
+                            primary: guild.id == root.selected-guild;
+                            accessible-label: guild.name;
+                            clicked => {
+                                root.select-guild(guild.id);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Channel list and user panel
+            Rectangle {
+                width: 240px;
+                background: Palette.alternate-background;
+                VerticalLayout {
+                    ListView {
+                        vertical-stretch: 1;
+                        for channel in root.channels: HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            padding-top: channel.header ? 12px : 2px;
+                            padding-bottom: 2px;
+                            if channel.header: Text {
+                                text: channel.label;
+                                font-size: 11px;
+                                font-weight: 700;
+                                color: Palette.foreground.transparentize(0.4);
+                                overflow: elide;
+                            }
+                            if !channel.header: Button {
+                                horizontal-stretch: 1;
+                                text: channel.label;
+                                enabled: channel.openable;
+                                primary: channel.id == root.selected-channel;
+                                clicked => {
+                                    root.select-channel(channel.id);
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        padding: 8px;
+                        spacing: 8px;
+                        Text {
+                            text: root.user-name;
+                            color: Palette.foreground;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            overflow: elide;
+                        }
+
+                        Button {
+                            text: "Log out";
+                            clicked => {
+                                root.sign-out();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Messages and composer
+            VerticalLayout {
+                horizontal-stretch: 1;
+
+                HorizontalLayout {
+                    padding: 12px;
+                    Text {
+                        text: root.channel-title;
+                        font-size: 16px;
+                        font-weight: 700;
+                        color: Palette.foreground;
+                        overflow: elide;
+                    }
+                }
+
+                message-list := ListView {
+                    vertical-stretch: 1;
+                    for message in root.messages: VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 8px;
+                            Text {
+                                text: message.author;
+                                font-weight: 700;
+                                color: Palette.foreground;
+                            }
+
+                            Text {
+                                text: message.time;
+                                font-size: 11px;
+                                color: Palette.foreground.transparentize(0.4);
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: message.content;
+                            color: Palette.foreground;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                if root.status != "": HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    Text {
+                        text: root.status;
+                        color: Palette.foreground.transparentize(0.3);
+                        wrap: word-wrap;
+                    }
+                }
+
+                HorizontalLayout {
+                    padding: 12px;
+                    LineEdit {
+                        enabled: root.selected-channel != "";
+                        placeholder-text: root.selected-channel == "" ? "Select a channel" : "Message " + root.channel-title;
+                        accepted(text) => {
+                            if (text != "") {
+                                root.send(text);
+                                self.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

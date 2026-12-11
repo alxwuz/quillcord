@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AppError, Result, config::CredentialStoreMode, paths, support::private_file};
 
-const KEYCHAIN_SERVICE: &str = "io.github.chojs23.concord.discord-token.v1";
+const KEYCHAIN_SERVICE: &str = "io.github.alxwuz.quillcord.discord-token.v1";
 const DEFAULT_ACCOUNT_ID: &str = "default";
 const KEYCHAIN_ACCOUNT_PREFIX: &str = "account:";
 const ENV_TOKEN_VAR: &str = "CONCORD_TOKEN";

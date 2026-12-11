@@ -3,202 +3,51 @@ name: CI
 on:
   push:
     branches: [main]
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "!assets/**"
-      - "!docs/**"
-      - "!LICENSE"
-      - "!.github/**"
-      - ".github/workflows/ci.yml"
-      - ".github/build-setup.yml"
   pull_request:
-    branches: [main]
-    paths:
-      - "**"
-      - "!**/*.md"
-      - "!assets/**"
-      - "!docs/**"
-      - "!LICENSE"
-      - "!.github/**"
-      - ".github/workflows/ci.yml"
-      - ".github/build-setup.yml"
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  changes:
-    name: detect native encoder changes
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      native-encoder: ${{ steps.filter.outputs.native-encoder }}
+  windows:
+    name: Windows build, tests and idle budget
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dorny/paths-filter@v4
-        id: filter
-        with:
-          # PRs use their full diff. Pushes compare with the previous main tip.
-          base: ${{ github.ref }}
-          filters: |
-            native-encoder:
-              - 'src/discord/voice.rs'
-              - 'src/discord/voice/**'
-              - 'src/discord/voice_export.rs'
-              - 'src/discord/voice_export/**'
-              - 'Cargo.toml'
-              - 'Cargo.lock'
-              - 'build.rs'
-              - 'rust-toolchain*'
-              - '.cargo/**'
-              - '.github/workflows/ci.yml'
-              - '.github/build-setup.yml'
-
-  check:
-    name: fmt + clippy + test
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: install native media dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            cmake \
-            libasound2-dev \
-            libclang-dev \
-            libpipewire-0.3-dev \
-            libva-dev \
-            nasm \
-            pkg-config
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ci-check
-
-      - name: rustfmt
-        run: cargo fmt --all --check
-
-      - name: clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
-
-      - name: clippy (no voice or screen broadcasting)
-        run: cargo clippy --all-targets --no-default-features -- -D warnings
-
-      - name: test
-        run: cargo test --all-features
-
-      # Validates dist-workspace.toml + Cargo.toml so a PR that breaks the
-      # release config gets caught here, not at next tag push.
-      - name: install cargo-dist
-        shell: bash
-        run: curl --proto '=https' --tlsv1.2 -LsSf https://github.com/axodotdev/cargo-dist/releases/download/v0.31.0/cargo-dist-installer.sh | sh
-
-      - name: dist config check
-        run: cargo dist plan
-
-  musl-check:
-    name: musl all-features
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-
-      # Run inside a native musl environment because cross-checking from glibc
-      # does not provide the PipeWire, ALSA, and VA-API libraries for this target.
-      - name: check all features on musl
-        run: |
-          docker run --rm \
-            --volume "$GITHUB_WORKSPACE:/workspace:ro" \
-            --volume /target \
-            --env CARGO_TARGET_DIR=/target \
-            --workdir /workspace \
-            rust:1.99-alpine3.22 \
-            sh -c '
-              set -eu
-              apk add --no-cache \
-                alsa-lib-dev \
-                build-base \
-                clang20-dev \
-                cmake \
-                git \
-                libva-dev \
-                libx11-dev \
-                libxi-dev \
-                libxtst-dev \
-                linux-headers \
-                nasm \
-                pipewire-dev \
-                pkgconf \
-                pulseaudio-dev \
-                wayland-dev \
-                zstd-dev
-
-              # Bindgen loads libclang at build time, so the build scripts must
-              # use the Alpine dynamic musl runtime instead of static CRT linking.
-              RUSTFLAGS="-C target-feature=-crt-static" \
-                cargo check --locked --all-features
-            '
-
-  platform-encoder-check:
-    name: native encoder (${{ matrix.name }})
-    needs: changes
-    if: needs.changes.outputs.native-encoder == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: macOS
-            os: macos-26-intel
-          - name: Windows
-            os: windows-2022
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: install macOS native dependencies
-        if: runner.os == 'macOS'
-        run: brew install cmake llvm nasm pkg-config
-
-      - name: install Windows native dependencies
-        if: runner.os == 'Windows'
+      # BoringSSL (TLS) and the video encoders build C code with these.
+      - name: install native build tools
         run: choco install cmake llvm nasm --no-progress -y
 
-      - name: Configure macOS libclang
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          brew_prefix=$(brew --prefix)
-          echo "LIBCLANG_PATH=$brew_prefix/opt/llvm/lib" >> "$GITHUB_ENV"
-
-      - name: Configure Windows libclang
-        if: runner.os == 'Windows'
+      - name: configure libclang
         shell: pwsh
         run: |
           "LIBCLANG_PATH=$(Join-Path $env:ProgramFiles 'LLVM\bin')" >> $env:GITHUB_ENV
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: native-encoder-${{ runner.os }}
+
+      - name: rustfmt
+        run: cargo fmt --all --check
 
       - name: clippy
-        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: encoder tests
-        run: cargo test --locked --all-features discord::voice::capture::encoder::tests
+      - name: test
+        run: cargo test --locked
 
-      - name: voice export tests
-        run: cargo test --locked --all-features voice_export
+      - name: release build
+        run: cargo build --locked --release
+
+      - name: idle budget (under 25 MB private memory, about 0% CPU)
+        shell: pwsh
+        run: ./scripts/idle-budget.ps1 -Exe target/release/quillcord.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quillcord-windows-x64
+          path: target/release/quillcord.exe

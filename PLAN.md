@@ -6,7 +6,7 @@ A lightweight Discord client in Rust. Concord's Discord backend with a new Slint
 
 ### Base and license
 - Fork [Concord](https://github.com/chojs23/concord) (GPL-3.0). Quillcord is GPL-3.0 too, in a public repo: `alxwuz/quillcord`.
-- Keep Concord's backend files where they are (`src/discord`, `src/config`, `src/support`, `src/app` as needed). Delete `src/tui` and the translation module. Merge upstream Concord fixes regularly.
+- Keep Concord's backend files where they are (`src/discord`, `src/config`, `src/support`, `src/app`). `src/tui` is replaced by `src/gui` (Slint, `ui/app.slint`). Translation code stays in the backend with no UI, to keep upstream merges clean. Merge upstream Concord fixes regularly (`git fetch upstream && git merge upstream/main`; resolve `src/tui` conflicts by deleting).
 
 ### Platforms
 - **v1: Windows only.** Windows 10 22H2 and 11, x64. ARM PCs run it under emulation.
@@ -25,7 +25,7 @@ A lightweight Discord client in Rust. Concord's Discord backend with a new Slint
 
 ### Resource budget
 - **Under 25 MB of the app's own memory (the "Memory" column in Task Manager) and about 0% CPU when idle.** Scenario: one account logged in, about 20 servers, one text channel open, window visible, idle for 60 s. Total RSS is reported but doesn't fail the check.
-- Measured in CI against a fake Discord server that replays recorded, anonymized gateway data, so no real token goes to GitHub. Before each release, run a manual check against real Discord on the Windows PC.
+- Measured in CI by `quillcord --bench-idle` (`scripts/idle-budget.ps1`): the real window and view code, filled from a synthetic READY payload (20 servers, 100 messages) with an idle Tokio runtime, and no network. It leaves out the gateway connection and TLS, so before each release also run a manual check against real Discord on the Windows PC. Build a fake Discord server only if the two numbers ever disagree.
 - Measured fact: a bare Slint CPU-rendered window uses 2.4 MB of its own memory (17 MB RSS) and 0 CPU when idle.
 - No message storage on disk. Messages are fetched when a channel opens, and only a capped number stay in memory.
 
@@ -52,8 +52,8 @@ A lightweight Discord client in Rust. Concord's Discord backend with a new Slint
 - Use a spare Discord account until at least phase 2 is stable.
 
 ## Phases
-1. **Skeleton:** strip Concord's TUI, Slint window, QR login, server and channel list, read and send text, the fake Discord server, and Windows CI with the memory check.
-2. **Text complete:** DMs, threads, forums, replies, edits, reactions, polls, unreads, search, notifications, multiple accounts.
+1. **Skeleton:** strip Concord's TUI, Slint window, QR login, server and channel list, read and send text (newest 200 messages), and Windows CI with the idle-budget check.
+2. **Text complete:** scroll-back, server folders, DMs, threads, forums, replies, edits, reactions, polls, unreads, search, notifications, multiple accounts.
 3. **Media:** images, embeds, uploads, emoji and stickers, GIFs, within the memory budget.
 4. **Voice:** join and leave, mute and deafen, devices, push-to-talk, noise suppression toggle.
 5. **Video:** watch streams and webcams, screen share with system audio, stage listen-only.

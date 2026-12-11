@@ -20,7 +20,7 @@ use tokio::sync::mpsc;
 use crate::{
     DiscordClient, Result, config,
     discord::{AppEvent, DiscordAuthSession},
-    logging, tui, version_check,
+    gui, logging, version_check,
 };
 
 use self::{
@@ -36,19 +36,6 @@ impl App {
     }
 
     pub async fn run(self) -> Result<()> {
-        let theme_warnings = match config::load_theme_options_with_warnings() {
-            Ok((theme_options, mut warnings)) => {
-                warnings.extend(tui::initialize_theme(&theme_options));
-                warnings
-            }
-            Err(error) => {
-                logging::error("config", format!("failed to load theme config: {error}"));
-                let mut warnings = vec![format!("theme.toml could not be loaded: {error}")];
-                warnings.extend(tui::initialize_theme(&config::ThemeOptions::default()));
-                warnings
-            }
-        };
-
         loop {
             let (fingerprint, http) = crate::discord::load_client_fingerprint_and_http().await?;
             let auth_session = DiscordAuthSession::with_http(fingerprint, http);
@@ -70,8 +57,7 @@ impl App {
                     )
                 }
             };
-            let mut config_warnings = theme_warnings.clone();
-            config_warnings.extend(app_warnings);
+            let config_warnings = app_warnings;
             client.configure_safety(app_options.safety);
             client.set_voice_export_enabled(app_options.voice.export_state);
             let serve_rich_presence = app_options.presence.share_rich_presence;
@@ -105,7 +91,7 @@ impl App {
                         .await;
                 }
 
-                tui::run_with_options(
+                gui::run_with_options(
                     effects,
                     snapshots,
                     commands_tx,
@@ -120,10 +106,10 @@ impl App {
             command_task.abort();
             shutdown_gateway(&client, gateway_task).await;
             match result? {
-                tui::DashboardExit::Quit => return Ok(()),
+                gui::DashboardExit::Quit => return Ok(()),
                 // Sign-out of an env-token session quits: re-resolving would
                 // read the same CONCORD_TOKEN and log straight back in.
-                tui::DashboardExit::SignOut => {
+                gui::DashboardExit::SignOut => {
                     if crate::token_store::env_token().is_some() {
                         return Ok(());
                     }

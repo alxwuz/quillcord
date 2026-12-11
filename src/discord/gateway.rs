@@ -40,6 +40,7 @@ pub(in crate::discord) use parser::parse_activity;
 use parser::parse_user_account_dispatch;
 pub(crate) use parser::{
     parse_channel_info, parse_member_info, parse_message_info, parse_thread_member_info,
+    parse_user_account_event,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]

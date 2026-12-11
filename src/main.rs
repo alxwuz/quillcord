@@ -1,81 +1,45 @@
-use std::ffi::OsString;
+// Release builds are GUI apps: no console window opens next to Quillcord.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use concord::{App, Result};
+use concord::{App, AppError, Result, gui, logging};
 
-#[derive(Debug, PartialEq, Eq)]
-enum CliCommand {
-    Run,
-    Version,
-    CheckConfig,
-}
-
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
     install_rustls_crypto_provider();
 
-    match cli_command_from_args(std::env::args_os().skip(1)) {
-        CliCommand::Run => {}
-        CliCommand::Version => {
-            println!("concord {}", env!("CARGO_PKG_VERSION"));
-            return Ok(());
+    if let Some(seconds) = bench_seconds(std::env::args().skip(1)) {
+        return gui::bench::run(seconds);
+    }
+
+    // Slint must own the main thread; the async app gets its own.
+    let window = gui::create_window()?;
+    let app = std::thread::spawn(|| {
+        let result = tokio::runtime::Runtime::new()
+            .map_err(AppError::from)
+            .and_then(|runtime| runtime.block_on(App::new().run()));
+        match &result {
+            Ok(()) | Err(AppError::LoginCancelled) => {
+                let _ = slint::quit_event_loop();
+            }
+            // Keep the window open so the error can be read.
+            Err(error) => {
+                logging::error("app", error.log_detail());
+                gui::show_fatal_error(error);
+            }
         }
-        CliCommand::CheckConfig => {
-            check_config()?;
-            return Ok(());
-        }
-    }
-
-    #[cfg(all(target_os = "macos", feature = "stream-broadcast"))]
-    initialize_macos_display_services();
-
-    // Native media libraries can write directly to stderr and corrupt the
-    // Ratatui screen. Capture those diagnostics only for the interactive app;
-    // CLI commands above keep their normal terminal output.
-    let _stderr_capture = concord::logging::capture_stderr()?;
-    let app = App::new();
-    app.run().await
-}
-
-#[cfg(all(target_os = "macos", feature = "stream-broadcast"))]
-fn initialize_macos_display_services() {
-    #[link(name = "CoreGraphics", kind = "framework")]
-    unsafe extern "C" {
-        fn CGMainDisplayID() -> u32;
-    }
-
-    // Concord is a terminal application, so AppKit does not initialize the
-    // process's WindowServer connection for us. Do this on the main thread
-    // before ScreenCaptureKit creates window filters on capture workers.
-    let _ = unsafe { CGMainDisplayID() };
-}
-
-fn cli_command_from_args(args: impl IntoIterator<Item = OsString>) -> CliCommand {
-    match args
-        .into_iter()
-        .next()
-        .and_then(|arg| arg.into_string().ok())
-    {
-        Some(arg) if arg == "--version" => CliCommand::Version,
-        Some(arg) if arg == "--check-config" => CliCommand::CheckConfig,
-        _ => CliCommand::Run,
+        result
+    });
+    slint::ComponentHandle::run(&window)
+        .map_err(|error| std::io::Error::other(error.to_string()))?;
+    match app.join() {
+        Ok(Err(AppError::LoginCancelled)) | Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(error),
+        Err(_) => Err(std::io::Error::other("the app thread panicked").into()),
     }
 }
 
-fn check_config() -> Result<()> {
-    let (_options, app_warnings) = concord::config::load_options_with_warnings()?;
-    let (keymap, keymap_warnings) = concord::config::load_keymap_options_with_warnings()?;
-    concord::tui::validate_keymap_options(&keymap)?;
-    let (theme, theme_parser_warnings) = concord::config::load_theme_options_with_warnings()?;
-    for warning in app_warnings
-        .into_iter()
-        .chain(keymap_warnings)
-        .chain(theme_parser_warnings)
-        .chain(concord::tui::theme_options_warnings(&theme))
-    {
-        println!("warning: {warning}");
-    }
-    println!("concord config OK");
-    Ok(())
+/// `--bench-idle <seconds>`: the offline memory benchmark CI runs.
+fn bench_seconds(mut args: impl Iterator<Item = String>) -> Option<u64> {
+    (args.next()? == "--bench-idle").then(|| args.next()?.parse().ok())?
 }
 
 fn install_rustls_crypto_provider() {
@@ -84,17 +48,19 @@ fn install_rustls_crypto_provider() {
 
 #[cfg(test)]
 mod tests {
-    use super::{CliCommand, cli_command_from_args};
+    use super::bench_seconds;
 
     #[test]
-    fn cli_command_maps_arguments_to_commands() {
-        for (args, expected) in [
-            (vec!["--version".into()], CliCommand::Version),
-            (vec!["--check-config".into()], CliCommand::CheckConfig),
-            (vec![], CliCommand::Run),
-            (vec!["--unknown".into()], CliCommand::Run),
-        ] {
-            assert_eq!(cli_command_from_args(args.clone()), expected, "{args:?}");
-        }
+    fn bench_flag_needs_a_number_of_seconds() {
+        let args = |list: &[&str]| {
+            list.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(bench_seconds(args(&["--bench-idle", "75"])), Some(75));
+        assert_eq!(bench_seconds(args(&["--bench-idle"])), None);
+        assert_eq!(bench_seconds(args(&["--bench-idle", "soon"])), None);
+        assert_eq!(bench_seconds(args(&[])), None);
     }
 }

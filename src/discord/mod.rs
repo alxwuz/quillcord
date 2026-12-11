@@ -89,6 +89,7 @@ pub use events::{
     SequencedAppEvent, UserGuildSettingsInfo,
 };
 pub(crate) use fingerprint::load_client_fingerprint_and_http;
+pub(crate) use gateway::parse_user_account_event;
 pub use guild::{
     CustomEmojiInfo, GuildFolder, GuildOnboardingInfo, GuildOnboardingMode, GuildVerificationLevel,
 };

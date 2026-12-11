@@ -1,13 +1,13 @@
 use std::{env, ffi::OsString, path::PathBuf};
 
-const APP_DIR: &str = "concord";
+const APP_DIR: &str = "quillcord";
 const CONFIG_FILE: &str = "config.toml";
 const KEYMAP_FILE: &str = "keymap.toml";
 const THEME_FILE: &str = "theme.toml";
 const CREDENTIAL_FILE: &str = "credentials.toml";
 const DISCORD_BROWSER_FILE: &str = "discord-browser.toml";
 const DISCORD_COOKIE_FILE: &str = "discord-cookies.json";
-const LOG_FILE: &str = "concord.log";
+const LOG_FILE: &str = "quillcord.log";
 const STATE_FILE: &str = "state.toml";
 
 /// Root directory for user-managed config files.

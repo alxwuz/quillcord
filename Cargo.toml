@@ -1,26 +1,34 @@
 [package]
-name = "concord"
-version = "2.7.4"
+name = "quillcord"
+version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
-description = "A terminal user interface client for Discord"
-homepage = "https://github.com/chojs23/concord"
-repository = "https://github.com/chojs23/concord"
+description = "A lightweight Discord client"
+homepage = "https://github.com/alxwuz/quillcord"
+repository = "https://github.com/alxwuz/quillcord"
 license = "GPL-3.0-only"
 readme = "README.md"
-keywords = ["discord", "tui", "terminal", "ratatui", "client"]
-categories = ["command-line-utilities"]
+keywords = ["discord", "client", "slint"]
 exclude = ["docs/", ".github/", "dist-workspace.toml"]
 
+# The library keeps Concord's crate name so upstream code merges unchanged.
+[lib]
+name = "concord"
+
 [dependencies]
+slint = { version = "1.19", default-features = false, features = [
+  "std",
+  "compat-1-2",
+  "backend-winit",
+  "renderer-software",
+  "accessibility",
+] }
 aes-gcm = "0.11.1"
-arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 # Base64 encoding is off the hot path, so keep the scalar implementation instead
 # of enabling the new unsafe SIMD default in 0.23.
 base64 = { version = "0.23", default-features = false, features = ["std"] }
 chacha20poly1305 = "0.11.0"
 chrono = { version = "0.4.44", default-features = false, features = ["clock"] }
-crossterm = { version = "0.29.0", features = ["event-stream", "osc52"] }
 cookie_store = "0.22.1"
 cpal = { version = "0.18.2", optional = true, features = [
   "pulseaudio",
@@ -37,11 +45,6 @@ mime_guess = "2.0"
 notify-rust = "4"
 qrcode = { version = "0.14", default-features = false }
 rand = "0.8"
-ratatui = "0.30.2"
-ratatui-image = { version = "11.0.8", default-features = false, features = [
-  "crossterm",
-  "image-defaults",
-] }
 rsa = "0.9"
 rustls = { version = "0.23.39", default-features = false, features = [
   "ring",
@@ -71,15 +74,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = [
 ] }
 tempfile = "3"
 toml = "1.1.2"
-unicode-normalization = { version = "0.1.26", default-features = false, features = [
-  "std",
-] }
-unicode-segmentation = "1.12.0"
 unicode-width = "0.2.2"
 uuid = { version = "1.23.1", features = ["v4"] }
-syntect = { version = "5.3.0", default-features = false, features = [
-  "default-fancy",
-] }
 interprocess = { version = "2.4.2", features = ["tokio"] }
 sys-locale = "0.3.2"
 iana-time-zone = "0.1.65"
@@ -90,10 +86,6 @@ fast_image_resize = { version = "6.1.0", features = [
   "only_u8x4",
 ], optional = true }
 yuv = { version = "0.8.16", features = ["fast_mode"], optional = true }
-thorvg = { version = "0.6.0", default-features = false, features = [
-  "vendored",
-  "lottie",
-] }
 wreq = { version = "=0.16.3", default-features = false, features = [
   "tokio-rt",
   "cookies",
@@ -277,16 +269,14 @@ objc2-video-toolbox = { version = "0.3.2", default-features = false, features = 
   "objc2-core-video",
 ], optional = true }
 
-# Keep bindgen on the ARM Linux ABI until the upstream fix is released.
-# https://github.com/goyox86/thorvg-rs/pull/8
-[patch.crates-io]
-thorvg-sys = { git = "https://github.com/chojs23/thorvg-rs.git", rev = "c1d75dcdbc8cf4c76c1d7db76f3f37f3fb2193b6" }
-
 [profile.dist]
 inherits = "release"
 lto = true
 codegen-units = 1
 strip = true
+
+[build-dependencies]
+slint-build = "1.19"
 
 [dev-dependencies]
 http-body-util = "0.1.5"
