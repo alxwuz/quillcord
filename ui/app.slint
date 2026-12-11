@@ -1,0 +1,497 @@
+// Quillcord main window: QR login, then a server rail, channel list and chat.
+import { LineEdit, ListView, Palette } from "std-widgets.slint";
+
+export struct GuildItem {
+    id: string,
+    name: string,
+    initials: string,
+}
+
+export struct ChannelItem {
+    id: string,
+    name: string,
+    // Category headers are shown but cannot be opened.
+    is-category: bool,
+    // Text-like channels can be opened in phase 1; voice and forums cannot yet.
+    can-open: bool,
+}
+
+export struct MessageItem {
+    id: string,
+    author: string,
+    time: string,
+    content: string,
+    // Sent by us and not yet confirmed by Discord.
+    pending: bool,
+    // Same author as the message above within a few minutes: no header row.
+    grouped: bool,
+}
+
+// Colours follow the OS light/dark setting through the std-widgets palette.
+export global Theme {
+    out property <bool> dark: Palette.color-scheme == ColorScheme.dark;
+    out property <color> rail: dark ? #1b1c20 : #e4e5ea;
+    out property <color> sidebar: dark ? #26282d : #f1f2f5;
+    out property <color> chat: dark ? #2f3136 : #ffffff;
+    out property <color> panel: dark ? #222428 : #e9eaee;
+    out property <color> text: dark ? #e1e3e6 : #26282d;
+    out property <color> muted: dark ? #9a9fa8 : #5d616b;
+    out property <color> accent: #5a67d8;
+    out property <color> on-accent: #ffffff;
+    out property <color> hover: dark ? #34363c : #e2e3e8;
+    out property <color> selected: dark ? #3f424a : #d5d7de;
+    out property <color> focus: dark ? #8a94ff : #3743b8;
+    out property <color> error: dark ? #ff7b7b : #c62828;
+}
+
+// A focusable, clickable row or tile. Enter or Space activates it, so the whole
+// app can be driven from the keyboard, and screen readers see a button.
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    callback activated();
+
+    accessible-role: button;
+    accessible-label: label;
+    accessible-enabled: enabled;
+    accessible-item-selected: selected;
+    accessible-action-default => { if (enabled) { activated(); } }
+
+    forward-focus: focus;
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            root.activated();
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.activated();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    // Focus ring drawn on top of the content.
+    Rectangle {
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.focus;
+        border-radius: root.border-radius;
+    }
+
+    out property <bool> hovered: touch.has-hover;
+    out property <bool> has-keyboard-focus: focus.has-focus;
+}
+
+component LoginView inherits Rectangle {
+    in property <image> qr-image;
+    in property <bool> qr-ready;
+    in property <string> placeholder;
+    in property <string> status;
+    in property <string> error;
+
+    background: Theme.chat;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 16px;
+        padding: 24px;
+
+        Text {
+            text: "Log in to Quillcord";
+            font-size: 24px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+
+        Text {
+            text: "Open Discord on your phone, go to Settings › Scan QR Code, and point it at this code.";
+            color: Theme.muted;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 248px;
+                height: 248px;
+                background: #ffffff;
+                border-radius: 8px;
+                accessible-role: image;
+                accessible-label: root.qr-ready ? "Login QR code" : root.placeholder;
+
+                if root.qr-ready: Image {
+                    width: 232px;
+                    height: 232px;
+                    source: root.qr-image;
+                    image-rendering: pixelated;
+                }
+                if !root.qr-ready: Text {
+                    text: root.placeholder;
+                    color: #5d616b;
+                }
+            }
+        }
+
+        Text {
+            text: root.status;
+            color: Theme.text;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            accessible-role: text;
+        }
+
+        if root.error != "": Text {
+            text: root.error;
+            color: Theme.error;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
+
+component GuildRail inherits Rectangle {
+    in property <[GuildItem]> guilds;
+    in property <string> selected-id;
+    callback select(string);
+
+    background: Theme.rail;
+    width: 72px;
+    accessible-role: AccessibleRole.list;
+    accessible-label: "Servers";
+
+    ListView {
+        for guild in root.guilds: HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            tile := NavItem {
+                width: 48px;
+                height: 48px;
+                label: guild.name;
+                selected: guild.id == root.selected-id;
+                border-radius: self.selected || self.hovered ? 16px : 24px;
+                background: self.selected ? Theme.accent : (self.hovered ? Theme.selected : Theme.sidebar);
+                activated => { root.select(guild.id); }
+
+                Text {
+                    text: guild.initials;
+                    color: tile.selected ? Theme.on-accent : Theme.text;
+                    font-size: 15px;
+                    font-weight: 600;
+                }
+            }
+        }
+    }
+}
+
+component ChannelList inherits Rectangle {
+    in property <string> title;
+    in property <[ChannelItem]> channels;
+    in property <string> selected-id;
+    in property <string> user-name;
+    in property <string> connection-status;
+    callback select(string);
+
+    background: Theme.sidebar;
+    width: 240px;
+
+    VerticalLayout {
+        Rectangle {
+            height: 48px;
+            background: Theme.sidebar;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.rail;
+            }
+        }
+
+        ListView {
+            accessible-role: AccessibleRole.list;
+            accessible-label: "Channels";
+            for channel in root.channels: VerticalLayout {
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: channel.is-category ? 16px : 1px;
+                if channel.is-category: Text {
+                    text: channel.name;
+                    color: Theme.muted;
+                    font-size: 12px;
+                    font-weight: 700;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+                if !channel.is-category: row := NavItem {
+                    height: 32px;
+                    label: channel.name;
+                    enabled: channel.can-open;
+                    selected: channel.id == root.selected-id;
+                    border-radius: 4px;
+                    background: self.selected ? Theme.selected : (self.hovered && self.enabled ? Theme.hover : transparent);
+                    activated => { root.select(channel.id); }
+
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 6px;
+                        Text {
+                            text: channel.can-open ? "#" : "·";
+                            color: Theme.muted;
+                            font-size: 16px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: channel.name;
+                            color: row.selected ? Theme.text : (channel.can-open ? Theme.muted : Theme.muted.with-alpha(0.6));
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        // User panel. Account switching lands here in phase 2.
+        Rectangle {
+            height: 52px;
+            background: Theme.panel;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Text {
+                        text: root.user-name;
+                        color: Theme.text;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.connection-status;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        overflow: elide;
+                        accessible-role: text;
+                    }
+                }
+            }
+        }
+    }
+}
+
+component ChatView inherits Rectangle {
+    in property <string> title;
+    in property <[MessageItem]> messages;
+    in property <bool> can-send;
+    in property <string> empty-text;
+    callback send(string);
+
+    background: Theme.chat;
+
+    public function scroll-to-bottom() {
+        list.content-y = min(0px, list.visible-height - list.content-height);
+    }
+
+    VerticalLayout {
+        Rectangle {
+            height: 48px;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                Text {
+                    text: root.title == "" ? "" : "# " + root.title;
+                    color: Theme.text;
+                    font-size: 15px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    accessible-role: text;
+                }
+            }
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.rail;
+            }
+        }
+
+        if root.messages.length == 0: Rectangle {
+            vertical-stretch: 1;
+            Text {
+                text: root.empty-text;
+                color: Theme.muted;
+            }
+        }
+
+        list := ListView {
+            visible: root.messages.length > 0;
+            vertical-stretch: root.messages.length > 0 ? 1 : 0;
+            accessible-role: AccessibleRole.list;
+            accessible-label: "Messages";
+            for message in root.messages: VerticalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                padding-top: message.grouped ? 1px : 12px;
+                padding-bottom: 1px;
+                spacing: 2px;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: message.author + ", " + message.time + ": " + message.content;
+
+                if !message.grouped: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Text {
+                        text: message.author;
+                        color: Theme.text;
+                        font-weight: 700;
+                    }
+                    Text {
+                        text: message.time;
+                        color: Theme.muted;
+                        font-size: 12px;
+                        vertical-alignment: center;
+                    }
+                }
+                Text {
+                    text: message.content;
+                    color: message.pending ? Theme.muted : Theme.text;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding: 16px;
+            padding-top: 4px;
+            composer := LineEdit {
+                enabled: root.can-send;
+                placeholder-text: root.can-send ? "Message #" + root.title : "Select a text channel";
+                accessible-label: "Message";
+                accepted(text) => {
+                    if (text != "") {
+                        root.send(text);
+                        self.text = "";
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Quillcord";
+    preferred-width: 1100px;
+    preferred-height: 700px;
+    min-width: 640px;
+    min-height: 420px;
+    background: Theme.chat;
+    default-font-size: 14px;
+
+    in property <bool> logged-in;
+
+    // Login screen.
+    in property <image> qr-image;
+    in property <bool> qr-ready;
+    in property <string> qr-placeholder: "Loading…";
+    in property <string> login-status: "Connecting to Discord…";
+    in property <string> login-error;
+
+    // Main screen.
+    in property <[GuildItem]> guilds;
+    in property <[ChannelItem]> channels;
+    in property <[MessageItem]> messages;
+    in property <string> selected-guild-id;
+    in property <string> selected-channel-id;
+    in property <string> guild-title;
+    in property <string> channel-title;
+    in property <bool> can-send;
+    in property <string> chat-empty-text: "Pick a channel to start reading.";
+    in property <string> user-name: "Connecting…";
+    in property <string> connection-status;
+    // Set once at startup when a newer GitHub release exists.
+    in property <string> update-notice;
+
+    callback select-guild(string);
+    callback select-channel(string);
+    callback send-message(string);
+
+    public function scroll-messages-to-bottom() {
+        chat.scroll-to-bottom();
+    }
+
+    if !root.logged-in: LoginView {
+        qr-image: root.qr-image;
+        qr-ready: root.qr-ready;
+        placeholder: root.qr-placeholder;
+        status: root.login-status;
+        error: root.login-error;
+    }
+
+    VerticalLayout {
+        visible: root.logged-in;
+
+        if root.update-notice != "": Rectangle {
+            height: 28px;
+            background: Theme.accent;
+            Text {
+                text: root.update-notice;
+                color: Theme.on-accent;
+                accessible-role: text;
+            }
+        }
+
+    HorizontalLayout {
+        vertical-stretch: 1;
+
+        GuildRail {
+            guilds: root.guilds;
+            selected-id: root.selected-guild-id;
+            select(id) => { root.select-guild(id); }
+        }
+
+        ChannelList {
+            title: root.guild-title;
+            channels: root.channels;
+            selected-id: root.selected-channel-id;
+            user-name: root.user-name;
+            connection-status: root.connection-status;
+            select(id) => { root.select-channel(id); }
+        }
+
+        chat := ChatView {
+            horizontal-stretch: 1;
+            title: root.channel-title;
+            messages: root.messages;
+            can-send: root.can-send;
+            empty-text: root.chat-empty-text;
+            send(text) => { root.send-message(text); }
+        }
+    }
+    }
+}
